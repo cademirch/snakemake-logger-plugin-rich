@@ -254,3 +254,40 @@ def test_errors_and_messages_are_printed(verbose):
     assert "CustomConfigError" in output, output
     assert "unknown step 'pdf'" in output, output
     assert "Internal debug details" not in output, output
+
+
+@pytest.mark.parametrize("dryrun", [False, True])
+@pytest.mark.parametrize("verbose", [False, True])
+def test_temp_outputs_are_summarized(dryrun, verbose):
+    """One line counts the removed temporary outputs instead of a line per file.
+
+    With --verbose, snakemake's line per file is kept as well.
+    """
+    snakefile = Path(__file__).parent / "fixtures" / "Snakefile_temp"
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        result = subprocess.run(
+            ["snakemake", "-s", str(snakefile), "-d", temp_dir, "--logger", "rich"]
+            + ["--cores", "1"]
+            + (["-n"] if dryrun else [])
+            + (["--verbose"] if verbose else []),
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    per_file = (
+        "Would remove temporary output" if dryrun else "Removing temporary output"
+    )
+    summary = (
+        "Would remove 3 temporary outputs" if dryrun else "Removed 3 temporary outputs"
+    )
+    assert output.count(summary) == 1, output
+    assert (per_file in output) == verbose, output
+    if dryrun:
+        assert output.index(summary) < output.index("This was a dry-run"), output
+    else:
+        assert output.index(summary) < output.index("Workflow Finished"), output
