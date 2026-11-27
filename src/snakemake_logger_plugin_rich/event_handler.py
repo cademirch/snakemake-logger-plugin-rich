@@ -19,6 +19,12 @@ from snakemake_interface_logger_plugins.common import LogEvent
 
 from snakemake_logger_plugin_rich import events
 
+# the slurm executor's line per submitted job
+SLURM_SUBMISSION_RE = re.compile(
+    r"^Job (?P<jobid>\d+) has been submitted with SLURM jobid (?P<slurm_jobid>\S+) "
+    r"\(log: (?P<log>.+)\)\.$"
+)
+
 
 def get_time():
     return _time.strftime("%d %b %Y @ %H:%M")
@@ -342,6 +348,11 @@ class EventHandler:
             )
             if wc:
                 failed_text += f"\n    [bold yellow]Wildcards:[/] {wc}"
+            if "slurm_jobid" in info:
+                failed_text += (
+                    f"\n    [bold yellow]SLURM job:[/] {info['slurm_jobid']} "
+                    f"[dim](log: {info['slurm_log']})[/]"
+                )
             self.console.log(failed_text)
             # TODO Not working like it's supposed to
             # self.console.log(info["log"])
@@ -353,6 +364,24 @@ class EventHandler:
                 )
         else:
             self.console.log(f"[bold yellow]✗ Failed job_id: {job_id})[/]")
+
+    def _record_submission(self, jobid: int, slurm_jobid: str, log: str) -> None:
+        """Keep a submitted job's SLURM job ID and log file for its failure report.
+
+        The progress bars already show submitted jobs as active, so the line
+        per submission is only printed with --verbose, below the job's
+        "Started" line.
+        """
+        info = self.jobs_info.get(jobid)
+        if info is not None:
+            info["slurm_jobid"] = slurm_jobid
+            info["slurm_log"] = log
+        if self.verbose:
+            rule = f"{info['rule']} " if info else ""
+            self.console.print(
+                f"[bold light_steel_blue]↗ Submitted[/] {rule}[dim](id: {jobid})[/] "
+                f"[light_steel_blue]SLURM job:[/] {slurm_jobid}"
+            )
 
     def handle_group_info(self, event_data: events.GroupInfo, **kwargs) -> None:
         """Handle group info event."""
@@ -534,6 +563,14 @@ class EventHandler:
 
         if not self.should_log_message(record, message):
             return
+
+        submission = SLURM_SUBMISSION_RE.match(message)
+        if submission:
+            self._record_submission(
+                int(submission["jobid"]), submission["slurm_jobid"], submission["log"]
+            )
+            return
+
         conda_depwarn = "Your conda installation is not configured to use" in message
         if conda_depwarn and self.verbose:
             self.console.print(
