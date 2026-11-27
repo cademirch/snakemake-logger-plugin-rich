@@ -7,13 +7,13 @@ from rich.panel import Panel
 from rich.progress import (
     BarColumn,
     Progress,
-    SpinnerColumn,
     TextColumn,
     TimeElapsedColumn,
 )
 from snakemake_interface_logger_plugins.settings import OutputSettingsLoggerInterface
 
 from snakemake_logger_plugin_rich.event_handler import EventHandler
+from snakemake_logger_plugin_rich.progress_bar import StateSpinnerColumn
 
 
 class RichLogHandler(RichHandler):
@@ -31,7 +31,7 @@ class RichLogHandler(RichHandler):
         self.settings = settings
         self.console = Console(log_path=False, stderr=True)
         self.progress = Progress(
-            SpinnerColumn(
+            StateSpinnerColumn(
                 spinner_name="dots", style="default", finished_text="[dim green]✓"
             ),
             TextColumn("{task.fields[active]}", style="default"),

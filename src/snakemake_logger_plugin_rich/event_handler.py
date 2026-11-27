@@ -188,6 +188,7 @@ class EventHandler:
         self.completed = 0
         self.conda_statuses: dict = {}  # {env_path: Status object}
         self.dryrun_job_stats: events.RunInfo | None = None
+        self.interrupted = False  # the user cancelled the run
 
     def handle(self, record: LogRecord, **kwargs) -> None:
         """Process a log record, routing to appropriate handler based on event type."""
@@ -534,6 +535,11 @@ class EventHandler:
 
         if not self.should_log_message(record, message):
             return
+
+        if message.startswith("Terminating processes on user request"):
+            self._interrupt(message)
+            return
+
         conda_depwarn = "Your conda installation is not configured to use" in message
         if conda_depwarn and self.verbose:
             self.console.print(
@@ -587,7 +593,10 @@ class EventHandler:
             return
 
         if "Complete log" in message:
-            self.console.rule("Workflow Finished", style="green")
+            if self.interrupted:
+                self.console.rule("Workflow interrupted", style="yellow")
+            else:
+                self.console.rule("Workflow Finished", style="green")
             self.console.print(
                 "Complete Log:", message.split(":")[-1].strip(), soft_wrap=True
             )
@@ -608,6 +617,22 @@ class EventHandler:
         elif record.levelno >= logging.WARNING:
             style = "yellow"
         self.console.print(Text(message, style=style), soft_wrap=True)
+
+    def _interrupt(self, message: str) -> None:
+        """Mark the run as interrupted by the user (Ctrl+C).
+
+        Snakemake logs the message when it starts cancelling the running jobs;
+        the "Complete log" line follows once they are gone. The spinners stop,
+        and the bars stay on screen in their final state instead of vanishing
+        with the transient display.
+        """
+        self.interrupted = True
+        self._stop_dag_status()
+        for task in self.progress.tasks:
+            self.progress.update(task.id, interrupted=True)
+        self.progress_display.live_display.transient = False
+        self.console.rule(f"Interrupted {get_time()}", style="yellow")
+        self.console.print(Text(message, style="yellow"), soft_wrap=True)
 
     def _stop_dag_status(self):
         """Stop the "Building workflow graph" spinner, if running."""

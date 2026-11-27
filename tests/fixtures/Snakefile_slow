@@ -1,0 +1,9 @@
+rule all:
+    input:
+        expand("slow_{i}.txt", i=range(4))
+
+rule slow:
+    output:
+        "slow_{i}.txt"
+    shell:
+        "sleep 3 && touch {output}"
