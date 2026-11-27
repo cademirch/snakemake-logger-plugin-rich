@@ -5,7 +5,6 @@ from rich.live import Live
 from rich.logging import RichHandler
 from rich.panel import Panel
 from rich.progress import (
-    BarColumn,
     Progress,
     SpinnerColumn,
     TextColumn,
@@ -14,6 +13,7 @@ from rich.progress import (
 from snakemake_interface_logger_plugins.settings import OutputSettingsLoggerInterface
 
 from snakemake_logger_plugin_rich.event_handler import EventHandler
+from snakemake_logger_plugin_rich.progress_bar import StackedBarColumn
 
 
 class RichLogHandler(RichHandler):
@@ -34,10 +34,15 @@ class RichLogHandler(RichHandler):
             SpinnerColumn(
                 spinner_name="dots", style="default", finished_text="[dim green]✓"
             ),
-            TextColumn("{task.fields[active]}", style="default"),
+            # the active (submitted, not finished) jobs: their count and, in
+            # the same color, their part of the bar after the finished part
+            TextColumn("{task.fields[active]}", style="yellow"),
             TextColumn("[bold blue]{task.description}"),
-            BarColumn(
-                bar_width=None, complete_style="green", finished_style="dim green"
+            StackedBarColumn(
+                bar_width=None,
+                complete_style="green",
+                finished_style="dim green",
+                pending_style="yellow",
             ),
             TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
             TimeElapsedColumn(),
