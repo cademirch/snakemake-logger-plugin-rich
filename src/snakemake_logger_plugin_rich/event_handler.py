@@ -18,6 +18,11 @@ from rich.text import Text
 from snakemake_interface_logger_plugins.common import LogEvent
 
 from snakemake_logger_plugin_rich import events
+from snakemake_logger_plugin_rich.estimates import (
+    Estimate,
+    RuleEstimate,
+    TotalEstimate,
+)
 
 
 def get_time():
@@ -77,7 +82,7 @@ class ProgressDisplay:
         _rule = prettyprint_rule(rule)
         if rule not in self.rule_tasks:
             task_id = self.progress.add_task(
-                description=_rule, total=total, visible=visible, active=1
+                description=_rule, total=total, visible=visible, active=1, rule=rule
             )
             self.rule_tasks[rule] = task_id
             currently_active = 1
@@ -173,6 +178,7 @@ class EventHandler:
         printshellcmds: bool = False,
         show_failed_logs: bool = False,
         verbose: bool = False,
+        estimates: dict[str, Estimate] | None = None,
     ):
         self.current_workflow_id: UUID | None = None
         self.dryrun: bool = dryrun
@@ -188,6 +194,9 @@ class EventHandler:
         self.completed = 0
         self.conda_statuses: dict = {}  # {env_path: Status object}
         self.dryrun_job_stats: events.RunInfo | None = None
+        # remaining-time estimates by rule, read by the progress display
+        self.estimates = estimates if estimates is not None else {}
+        self.estimates["Total Progress"] = TotalEstimate(self.estimates)
 
     def handle(self, record: LogRecord, **kwargs) -> None:
         """Process a log record, routing to appropriate handler based on event type."""
@@ -257,6 +266,9 @@ class EventHandler:
             return
 
         self._register_started_job(event_data.rule_name)
+        self._rule_estimate(event_data.rule_name).start(
+            event_data.jobid, _time.monotonic()
+        )
         self.progress_display.set_visible(event_data.rule_name, True)
         self.progress_display.update_active(event_data.rule_name)
         self.progress_display.update_active("Total Progress")
@@ -302,6 +314,7 @@ class EventHandler:
             info = self.jobs_info[job_id]
             rule_name = info["rule"]
             wc = format_wildcards(info.get("wildcards", None))
+            self._rule_estimate(rule_name).finish(job_id, _time.monotonic())
 
             if rule_name in self.rule_counts:
                 self.rule_counts[rule_name]["completed"] += 1
@@ -337,6 +350,7 @@ class EventHandler:
             info = self.jobs_info[job_id]
             rule_name = info["rule"]
             wc = format_wildcards(info["wildcards"])
+            self._rule_estimate(rule_name).fail(job_id)
             failed_text = (
                 f"[bold yellow]✗ Failed[/] {rule_name} [dim yellow](id: {job_id})[/]"
             )
@@ -417,6 +431,7 @@ class EventHandler:
                     "completed": 0,
                     "started": 0,
                 }
+                self._rule_estimate(rule).total = count
                 self.progress_display.add_or_update(rule, 0, count, visible=False)
 
     def _display_job_summary(
@@ -490,6 +505,7 @@ class EventHandler:
         if counts["started"] > counts["total"]:
             self.total_jobs += counts["started"] - counts["total"]
             counts["total"] = counts["started"]
+        self._rule_estimate(rule_name).total = counts["total"]
 
         if new_rule:
             # register a (hidden) bar the same way run_info does for known rules
@@ -501,6 +517,13 @@ class EventHandler:
             self.progress_display.set_total(rule_name, counts["total"])
 
         self._ensure_total_progress()
+
+    def _rule_estimate(self, rule_name: str) -> RuleEstimate:
+        """The remaining-time estimate of a rule, created on first use."""
+        estimate = self.estimates.get(rule_name)
+        if not isinstance(estimate, RuleEstimate):
+            estimate = self.estimates[rule_name] = RuleEstimate()
+        return estimate
 
     def _ensure_total_progress(self) -> None:
         """Make sure the overall progress bar and live display are running.
