@@ -13,6 +13,7 @@ from rich.progress import (
 )
 from snakemake_interface_logger_plugins.settings import OutputSettingsLoggerInterface
 
+from snakemake_logger_plugin_rich.estimates import Estimate, RemainingColumn
 from snakemake_logger_plugin_rich.event_handler import EventHandler
 
 
@@ -30,6 +31,8 @@ class RichLogHandler(RichHandler):
     ):
         self.settings = settings
         self.console = Console(log_path=False, stderr=True)
+        # the remaining-time estimates by rule, kept by the event handler
+        self.estimates: dict[str, Estimate] = {}
         self.progress = Progress(
             SpinnerColumn(
                 spinner_name="dots", style="default", finished_text="[dim green]✓"
@@ -41,6 +44,7 @@ class RichLogHandler(RichHandler):
             ),
             TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
             TimeElapsedColumn(),
+            RemainingColumn(self.estimates),
             console=self.console,
             transient=True,
             expand=True,
@@ -68,6 +72,7 @@ class RichLogHandler(RichHandler):
             printshellcmds=self.settings.printshellcmds,
             show_failed_logs=settings.show_failed_logs,
             verbose=self.settings.verbose,
+            estimates=self.estimates,
         )
 
         kwargs["console"] = self.console
