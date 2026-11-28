@@ -1,0 +1,17 @@
+rule all:
+    input:
+        "output.txt"
+
+rule create_input:
+    output:
+        temp("input_{i}.txt")
+    shell:
+        "echo {wildcards.i} > {output}"
+
+rule combine:
+    input:
+        expand("input_{i}.txt", i=range(3))
+    output:
+        "output.txt"
+    shell:
+        "cat {input} > {output}"

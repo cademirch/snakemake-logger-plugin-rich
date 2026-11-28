@@ -19,6 +19,9 @@ from snakemake_interface_logger_plugins.common import LogEvent
 
 from snakemake_logger_plugin_rich import events
 
+# snakemake's line per temporary output it removes (dry run: would remove)
+TEMP_OUTPUT_RE = re.compile(r"^(Would remove|Removing) temporary output (.+?)\.?$")
+
 
 def get_time():
     return _time.strftime("%d %b %Y @ %H:%M")
@@ -188,6 +191,7 @@ class EventHandler:
         self.completed = 0
         self.conda_statuses: dict = {}  # {env_path: Status object}
         self.dryrun_job_stats: events.RunInfo | None = None
+        self.temp_outputs_removed = 0  # since the last summary line
 
     def handle(self, record: LogRecord, **kwargs) -> None:
         """Process a log record, routing to appropriate handler based on event type."""
@@ -534,6 +538,17 @@ class EventHandler:
 
         if not self.should_log_message(record, message):
             return
+
+        if TEMP_OUTPUT_RE.match(message):
+            # one line per temporary output drowns the rest of the output in a
+            # workflow with many temp files; count them and print one summary
+            # line at the end (the dry-run footer, the "Complete log" line).
+            # With --verbose, keep snakemake's line per file.
+            self.temp_outputs_removed += 1
+            if self.verbose:
+                self.console.print(Text(message, style="dim"), soft_wrap=True)
+            return
+
         conda_depwarn = "Your conda installation is not configured to use" in message
         if conda_depwarn and self.verbose:
             self.console.print(
@@ -576,6 +591,7 @@ class EventHandler:
         if message.startswith("This was a dry-run"):
             # Closing footer snakemake emits at the end of `-n`; no "Complete
             # log" line is produced in a dry run, so surface this instead.
+            self._print_temp_output_summary()
             self.console.print(f"\n[yellow]●[/] {message}")
             return
 
@@ -587,6 +603,7 @@ class EventHandler:
             return
 
         if "Complete log" in message:
+            self._print_temp_output_summary()
             self.console.rule("Workflow Finished", style="green")
             self.console.print(
                 "Complete Log:", message.split(":")[-1].strip(), soft_wrap=True
@@ -608,6 +625,19 @@ class EventHandler:
         elif record.levelno >= logging.WARNING:
             style = "yellow"
         self.console.print(Text(message, style=style), soft_wrap=True)
+
+    def _print_temp_output_summary(self) -> None:
+        """Print how many temporary outputs snakemake removed (or would remove).
+
+        One line in place of snakemake's line per file. Prints nothing when no
+        temp file was removed since the last summary.
+        """
+        count, self.temp_outputs_removed = self.temp_outputs_removed, 0
+        if not count:
+            return
+        verb = "Would remove" if self.dryrun else "Removed"
+        noun = "temporary output" if count == 1 else "temporary outputs"
+        self.console.print(f"[dim]{verb} {count} {noun}[/]")
 
     def _stop_dag_status(self):
         """Stop the "Building workflow graph" spinner, if running."""
@@ -661,6 +691,9 @@ class EventHandler:
         if self.dryrun_job_stats is not None:
             stats, self.dryrun_job_stats = self.dryrun_job_stats, None
             self._display_job_summary(stats.per_rule_job_counts, stats.total_job_count)
+        # printed before the dry-run footer or the "Complete log" line; here
+        # for a run that ends without either
+        self._print_temp_output_summary()
         for status in self.conda_statuses.values():
             status.stop()
         self.conda_statuses.clear()
