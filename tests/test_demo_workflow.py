@@ -4,8 +4,10 @@ Test the demo workflow using the rich logger plugin.
 This test runs the demo Snakefile to ensure the rich logger plugin works correctly.
 """
 
+import signal
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -254,3 +256,27 @@ def test_errors_and_messages_are_printed(verbose):
     assert "CustomConfigError" in output, output
     assert "unknown step 'pdf'" in output, output
     assert "Internal debug details" not in output, output
+
+
+def test_an_interrupted_run_is_marked():
+    """Ctrl+C ends the run with "Workflow interrupted", not "Workflow Finished"."""
+    snakefile = Path(__file__).parent / "fixtures" / "Snakefile_slow"
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        proc = subprocess.Popen(
+            ["snakemake", "-s", str(snakefile), "-d", temp_dir, "--logger", "rich"]
+            + ["--cores", "1"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        # the four jobs sleep 3 s each, so the run is in its first jobs
+        time.sleep(5)
+        proc.send_signal(signal.SIGINT)
+        output, _ = proc.communicate(timeout=120)
+
+    assert proc.returncode != 0, output
+    assert "--- Logging error ---" not in output, output
+    assert "Interrupted" in output, output
+    assert "Workflow interrupted" in output, output
+    assert "Workflow Finished" not in output, output
